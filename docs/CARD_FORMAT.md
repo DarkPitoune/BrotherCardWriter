@@ -262,7 +262,7 @@ This project **does not write a trailer**. Both PE-Design's preview and the PE-1
 ### 4.8 Multi-color: `FE B0 NN` color-change opcode ◐
 
 Reference dump: a 2-color design captured 2026-04-29 from PE-Design 6
-(`/tmp/traces/multicolor.bin`, original trace `~/Desktop/trace-multicolor.txt`).
+(`docs/traces/multicolor.bin`, original trace `docs/usbmon/trace-multicolor.txt`).
 
 **Verified in the trace ✓**
 
@@ -421,16 +421,17 @@ Source code references:
 
 Ground-truth dumps captured 2026-04-29 from PE-Design 6 (extracted from a usbmon trace of the writer):
 
-- `/tmp/traces/horizontal_line.bin` — 10 mm horizontal line
-- `/tmp/traces/vertical_line.bin` — 10 mm vertical line
-- `/tmp/traces/square_2mm.bin` — 2 × 2 mm filled square
-- `/tmp/traces/square_10mm.bin` — 10 × 10 mm filled square
-- `/tmp/traces/multicolor.bin` — 2-color design (W=58.6 mm, H=23.9 mm; 749 + 1186 stitches)
+- `docs/traces/horizontal_line.bin` — 10 mm horizontal line
+- `docs/traces/vertical_line.bin` — 10 mm vertical line
+- `docs/traces/square_2mm.bin` — 2 × 2 mm filled square
+- `docs/traces/square_10mm.bin` — 10 × 10 mm filled square
+- `docs/traces/multicolor.bin` — 2-color design (W=58.6 mm, H=23.9 mm; 749 + 1186 stitches)
 - `Sources/BrotherCardWriter/Resources/card_template.bin` — canonical `'i'` design template (used as scaffolding source)
 
-Capture traces:
-- `~/Desktop/trace-hor-vert-2square-10square.txt` — single-color multi-write usbmon log
-- `~/Desktop/trace-multicolor.txt` — 2-color usbmon log
+Capture traces (raw usbmon text dumps):
+- `docs/usbmon/trace-hor-vert-2square-10square.txt` — single-color multi-write usbmon log
+- `docs/usbmon/trace-multicolor.txt` — 2-color usbmon log
+- `docs/usbmon/trace-{simple,line,complex}.txt` — earlier (2026-04-28) day-1 protocol-bootstrap captures
 
 ---
 

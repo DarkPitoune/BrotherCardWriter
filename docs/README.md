@@ -12,6 +12,10 @@ Two layers of documentation:
 
 Each subfolder has its own `README.md` describing the captures, the conditions under which they were taken, and what to look for.
 
+## Multi-design tooling (closed loop)
+
+- [`../tools/build_multidesign_tests.py`](../tools/build_multidesign_tests.py) — builds six progressive variants from a single-design `.bin` source, used in the 2026-04-29 multi-design empirical loop (CARD_FORMAT.md §4.10). The conclusion was negative — the PE-190D firmware doesn't implement multi-design playback — so the script is preserved as a reproduction harness, not active build tooling.
+
 ## Historical
 
 - [`historical/`](historical/) — early prototypes superseded by the current code, kept for the record: a day-1 engineering-plan snapshot and a Python prototype of the writer. Don't rely on these as current documentation.

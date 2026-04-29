@@ -83,6 +83,52 @@ def variant_D(src: bytes) -> bytes:
     print(f"  count: UNCHANGED (deref(0x157)=0x{addr(bytes(buf[0x157:0x15A])):05x} = 0x{buf[addr(bytes(buf[0x157:0x15A]))]:02x})")
     return bytes(buf)
 
+def _extract_design_payload(path: str) -> bytes:
+    """Read a card .bin, return the 16-byte PEC card header + PEC stream + terminator."""
+    with open(path, "rb") as f:
+        d = f.read()
+    hdr = d[0x19390:0x193A0]
+    i = 0x193A0
+    while i < len(d) and d[i] != 0xFF:
+        i += 1
+    return hdr + d[0x193A0:i+1]  # include first 0xFF as terminator
+
+def variant_F(src: bytes) -> bytes:
+    """Add a second PEC card header + stitch stream at 0x1A000. NO other changes.
+    Tests whether the PE-190D firmware scans for PEC headers in the upper region.
+    Output is padded to full 0x20000 card capacity."""
+    buf = bytearray(src) + bytearray(b'\xff' * (0x20000 - len(src)))
+    payload = _extract_design_payload("/tmp/traces/horizontal_line.bin")
+    SECOND_DESIGN_OFFSET = 0x1A000
+    if any(b != 0xFF for b in buf[SECOND_DESIGN_OFFSET:SECOND_DESIGN_OFFSET+16]):
+        raise ValueError(f"region at 0x{SECOND_DESIGN_OFFSET:05x} is not 0xFF padding")
+    if SECOND_DESIGN_OFFSET + len(payload) > 0x20000:
+        raise ValueError(f"design 2 payload would exceed card capacity")
+    buf[SECOND_DESIGN_OFFSET:SECOND_DESIGN_OFFSET+len(payload)] = payload
+    print(f"  appended design 2 (horizontal_line, {len(payload)} bytes) at 0x{SECOND_DESIGN_OFFSET:05x}")
+    print(f"  count: UNCHANGED (= 0x{buf[addr(bytes(buf[0x157:0x15A]))]:02x})")
+    print(f"  index table: UNCHANGED (still 1 entry)")
+    print(f"  buffer padded to 0x20000 ({len(buf)} bytes)")
+    return bytes(buf)
+
+def variant_G(src: bytes) -> bytes:
+    """Variant F + count = 2 + 2-entry index table at moved location.
+    Most complete attempt — tests if firmware needs count + table to find design 2."""
+    buf = bytearray(variant_F(src))
+    patch_count(buf, 2)
+    SECOND_DESIGN_OFFSET = 0x1A000
+    # Build a 2-entry index table at 0x01080 (clean padding, like variant E)
+    NEW_TABLE = 0x01080
+    if any(b != 0xFF for b in buf[NEW_TABLE:NEW_TABLE+6]):
+        raise ValueError(f"new-table region at 0x{NEW_TABLE:05x} is not padding")
+    # Entry 1: existing design at 0x1938D (3 bytes before PEC card header at 0x19390)
+    # Entry 2: new design at 0x1A000-3 = 0x19FFD (3 bytes before PEC card header at 0x1A000)
+    buf[NEW_TABLE:NEW_TABLE+3] = encode_addr(0x1938D)
+    buf[NEW_TABLE+3:NEW_TABLE+6] = encode_addr(SECOND_DESIGN_OFFSET - 3)
+    buf[0x1000:0x1003] = encode_addr(NEW_TABLE)
+    print(f"  index table: 2 entries at 0x{NEW_TABLE:05x} → [0x1938D, 0x{SECOND_DESIGN_OFFSET-3:05x}]")
+    return bytes(buf)
+
 def variant_E(src: bytes) -> bytes:
     """Count = 2, no LCD frame corruption.
     Adds the second index entry inside an existing 0xFF padding region instead of
@@ -152,13 +198,16 @@ def main():
     for name, fn in [("variant_A_count_only",            variant_A),
                      ("variant_B_dup_index",             variant_B),
                      ("variant_D_dup_index_count_one",   variant_D),
-                     ("variant_E_count_two_table_moved", variant_E)]:
+                     ("variant_E_count_two_table_moved", variant_E),
+                     ("variant_F_second_pec_header",     variant_F),
+                     ("variant_G_second_pec_full_dir",   variant_G)]:
         print(f"{name}:")
         out = fn(src)
         out_path = os.path.join(OUT_DIR, name + ".bin")
         with open(out_path, "wb") as f:
             f.write(out)
-        assert len(out) == len(src), f"length changed: {len(out)} vs {len(src)}"
+        assert len(out) >= len(src), f"length shrank: {len(out)} vs {len(src)}"
+        assert len(out) <= 0x20000, f"length exceeds card capacity: 0x{len(out):x}"
         analyze(out)
         print(f"  → {out_path} ({len(out)} bytes)\n")
 

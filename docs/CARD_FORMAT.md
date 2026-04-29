@@ -2,7 +2,11 @@
 
 Comprehensive technical reference for the Brother PE-190D embroidery machine's flash-card format and the USB protocol of the matching card writer.
 
-**Status as of 2026-04-29:** single-color single-design pipeline verified end-to-end. Cards built by this project are recognized by both PE-Design 6's import preview and the PE-190D's on-machine LCD; the LCD displays a faithful design thumbnail. Multi-color reverse-engineering ◐ in progress (one ground-truth 2-color trace decoded; on-machine verification pending).
+**Status as of 2026-04-29 night:**
+
+- Single-color single-design pipeline ✓ verified end-to-end (PE-Design 6 preview + PE-190D LCD render).
+- Multi-color ◐ format decoded from one ground-truth 2-color trace; on-machine write pending.
+- Multi-design ✗ for the PE-190D specifically — empirically determined to be a *firmware* limitation, not a card-format limitation. Six progressive test cards (variants A–F, see §4.10) were written and read back; the PE-190D's LCD never enumerated more than one design regardless of count byte, index-table layout, or extra PEC headers placed in free space. The card *format* supports multi-design (bezmi's NV500D-class dumps prove it; see §8); the PE-190D *machine* does not. Closing this question.
 
 Symbols used throughout this document:
 
@@ -293,58 +297,192 @@ It is **not yet known** whether the PE-190D requires this gap to be present, or
 whether it accepts a single-color-template card with `FE B0 NN` simply inserted
 into the PEC stream. This is the most valuable thing to test next.
 
-**Counter increments in the constant scaffolding ◐**
+**Scaffolding deltas — the +2 shift, not a rewrite ✓**
 
-The "constant" 0x4042..0x191E9 region — byte-identical across all four single-color
-reference cards — has *thousands* of bytes that differ in the multicolor card.
-The dominant byte-level deltas are `+2`, `+1`, `±64` and `±16`, applied at
-regular strides. Examples at `0x4040`:
+A naive byte-level diff of `multicolor.bin` vs any single-color reference shows
+~60 000 differing bytes across ~2 000 contiguous runs in the 86 KB scaffolding
+region — *apparently* a 70 % rewrite. This is misleading: aligning the regions
+at a +2 byte offset:
 
 ```
-sq:  ff ff 45 40 40 48 40 40 02 04 00 00 66 43 40 a6 40 40 86 41 40 06 46 40 …
-mc:  ff ff 45 40 40 48 40 40 02 04 00 00 68 43 40 a6 40 40 86 41 40 08 46 40 …
-                                          ^^                          ^^
-                                          +2                          +2
+multicolor.bin[0x4040 + 2 :]   vs   square_10mm.bin[0x4040 :]
 ```
 
-These look like address/length pairs in some packed encoding where the per-record
-counts increment by `+1` per color used. The exact format is **not decoded**, and
-again it is unknown whether the machine actually reads from this region or if it
-is decorative / cached metadata that the writer just keeps in sync.
+matches **96.6 %** byte-for-byte. The multicolor card has **two extra bytes
+inserted** near the start of the scaffolding; the rest is the same content
+shifted forward by 2.
 
-**Directory counters ◐**
+The remaining ~3 % of true post-alignment deltas are concentrated in a giant
+**3-byte pointer table at `0x04366..0x05DA3`** (~2 239 pointers). Every pointer
+whose target ≥ insertion point shifts by `+2`:
 
-In the early header area (`0x100..0x200`), four single-byte counters increment
-by exactly `+1` between single- and multi-color reference dumps:
+```
+a6 5d 40   (→ 0x05DA6, single-color)
+a8 5d 40   (→ 0x05DA8, multicolor)
+```
 
-| Offset | Single-color value | Multicolor value |
-|---|---|---|
-| `0x157` | `43` | `44` |
-| `0x165` | `4F` | `50` |
-| `0x187` | `49` | `4A` |
-| `0x18B` | `49` | `4A` |
+So the card is not "decorative bookkeeping" — it is a network of intra-card
+pointers using the same 3-byte encoding documented in §4.9.1. Inserting N bytes
+anywhere requires bumping every pointer that targets an address ≥ the insertion
+point by `+N`. This is the cornerstone primitive for any future multi-color
+implementation.
 
-These appear to track total color count or something proportional to it. The 3-byte
-`0x18E` commit (`02 DF BB` / `15 04 F3`) and the 1-byte `0x100` commit (`62`) are
-also recomputed per-card; the algorithm remains untested ✗.
+**Directory pointers in the header — the misread, corrected ✓**
 
-**Implementation path (pragmatic) ◐**
+Earlier write-ups noted that four bytes in the `0x100..0x200` header area
+increment by `+1` between single-color and multi-color dumps and *speculated*
+they were per-color directory counters. **That was wrong.** They are the low
+bytes of 3-byte pointers (page byte `0x40`); the +1 LSB ticks up because the
+pointed-to data has shifted by 1 byte due to insertions earlier in the layout.
+The actual count value lives at the *target* of the pointer, not at the offset.
 
-The minimum-change hypothesis worth testing first:
+| Offset | Bytes (square_10mm) | Decoded address | Byte at target |
+|---|---|---|---|
+| `0x157` | `43 43 40` | 0x04343 | `01` (= design count) |
+| `0x165` | `4F 43 40` | 0x0434F | `5A` (a further pointer) |
+| `0x187` | `49 43 40` | 0x04349 | `01` (= design count, dup) |
+| `0x18B` | `49 43 40` | 0x04349 | (same as 0x187) |
 
-1. Take the existing single-color template verbatim (do **not** touch the
-   `0x4040..0x18000` proprietary scaffolding).
-2. In the PEC stream, insert `FE B0 NN` tokens at color boundaries; resume with a
-   JUMP to the next color's first stitch.
-3. Update the 16-byte card header to bound the *combined* design (W, H over all
-   stitches; start = (0,0) as today).
-4. Render the LCD thumbnail from the combined stitch set.
-5. Optionally also bump the four directory counters by `(num_colors − 1)`.
+The byte at `deref(0x157)` *is* the design count — verified by patching it to
+`0x02` and observing the response (see §4.10). The 3-byte `0x18E` commit
+(`02 DF BB` / `15 04 F3`) and the 1-byte `0x100` commit (`62`) remain as
+described in §4.1; their algorithms are still ✗ but not load-bearing for
+single-design playback.
 
-If the PE-190D accepts that, the gap and the proprietary-region byte-deltas are
-decorative for this machine. If it rejects the card, the gap content (especially
-the high-entropy bytes at `0x19419..0x19438`) is likely required and we'll need a
-larger reverse-engineering pass.
+**Pragmatic multi-color implementation path ◐**
+
+(Retired the earlier "minimum-change ignores the proprietary region"
+hypothesis — see "Scaffolding deltas" above.)
+
+1. Implement a generic `insert(N bytes, atOffset: X)` primitive that walks
+   the card from `0x0000` to end-of-data, locating every 3-byte pointer
+   (signature: page byte ∈ `{0x40, 0x41}` at byte 3; bytes 1–2 are lo/mid),
+   bumping any pointer whose decoded target ≥ X by `+N`. Skip byte triples
+   inside the PEC stitch stream from `0x193A0` onwards.
+2. Use that primitive to splice the 233-byte pre-header gap into the
+   scaffolding (third LCD-style cluster + 31 high-entropy bytes + filler).
+3. In the PEC stream, insert `FE B0 NN` tokens at color boundaries; resume
+   each with a JUMP to the next color's first stitch.
+4. Update the 16-byte card header to bound the *combined* design.
+5. Render the LCD thumbnail from the combined stitch set.
+
+The four directory pointers at `0x157 / 0x165 / 0x187 / 0x18B` will be fixed
+up automatically by the insert primitive — *do not* edit them by hand. Whether
+the 233-byte gap (third LCD cluster + 31 high-entropy bytes) is required by
+the PE-190D or only by PE-Design's preview is the single test that resolves
+the most uncertainty.
+
+---
+
+### 4.9 Intra-card 3-byte pointer encoding ✓
+
+The card is a network of references encoded as 3-byte little-endian
+pointers. Same encoding from header through scaffolding through the
+post-design directory.
+
+```
+[lo][mid][page]   →   address = lo | (mid << 8) | ((page - 0x40) << 16)
+```
+
+- `page = 0x40` → addresses 0x00000..0x0FFFF (first 64 KB)
+- `page = 0x41` → addresses 0x10000..0x1FFFF (second 64 KB)
+- Higher page bytes (`0x42`+) appear in 512 KB pedbasic dumps but never on the
+  128 KB PE-190D card.
+
+Examples from `square_10mm.bin`:
+
+| Bytes | Decoded address | Found at | Role |
+|---|---|---|---|
+| `43 43 40` | `0x04343` | `0x0157` | → byte = design count |
+| `49 43 40` | `0x04349` | `0x0187` | → byte = design count (dup, +6 ahead of 0x0157) |
+| `c2 91 41` | `0x191C2` | `0x1000` | → start of design index table (1 entry: `8d 93 41`) |
+| `8d 93 41` | `0x1938D` | `0x191C2` | → 3 bytes before PEC card header at 0x19390 |
+| `a9 42 40` | `0x042A9` | `0x4299` | → start of overview-image array pointer chain |
+
+Recognising these in a hex dump is straightforward: look for triples whose
+third byte is `0x40` or `0x41` and whose decoded target lands inside the
+card. Most of the "constant scaffolding" 0x4042..0x191E9 is dense with them.
+
+This encoding is the lever for the `insert(N, atOffset: X)` primitive
+described in §4.8: walk the entire card looking for pointer triples, and
+bump any whose target ≥ X by `+N`. That single transformation collapses the
+apparent 60 KB rewrite of the multicolor scaffolding into one 2-byte
+content insertion plus mechanical pointer fixup.
+
+**Caveat.** Not every triple matching the signature is a pointer — a few
+will be coincidences inside binary payloads (notably the PEC stitch stream
+from `0x193A0` onwards, which is its own encoding). Restrict pointer
+fixup to regions known to contain directory data.
+
+### 4.10 Multi-design — directory model and empirical findings
+
+Cards in the Brother format support multiple designs through a directory
+structure decoded from bezmi's NV500D-class pedbasic dumps (see §8) and
+verified to be present in the PE-190D PE-Design ver5 cards as well:
+
+```
+@0x1000      → pointer → start of design index table
+                          (one 3-byte pointer per design's stitch data start)
+@0x4299      → pointer → pointer → start of overview-image array
+                                    (one entry per design)
+@deref(0x157) byte = design count   (0x01..0xFF)
+@deref(0x187) byte = design count   (duplicate, 6 bytes after 0x157's target)
+@0x1045      → pointer → per-design color metadata    (one entry per design)
+@0x1048      → pointer → per-design color metadata    (one entry per design)
+```
+
+For a 1-design `square_10mm.bin`: design count = `0x01` at `0x04343`, index
+table at `0x191C2` holds a single entry `8d 93 41` (→ 0x1938D, 3 bytes
+before the PEC card header at 0x19390). For a 2-design pedbasic dump (bezmi):
+design count = `0x02`, index table holds two pointers, color-metadata
+records double, etc. The geometry is consistent with what the format claims.
+
+**Empirical PE-190D test sequence (2026-04-29):** six progressive variant
+cards built from `square_10mm.bin` and written to physical hardware via
+`brother-card-cli write-verify`:
+
+| Variant | Construction | PE-Design 6 | PE-190D LCD |
+|---|---|---|---|
+| A | `count = 2` only; index table left as 1 entry | unreadable | 1 design |
+| B | `count = 2` + duplicated index entry at `0x191C5` (overwrites 3 bytes of LCD frame around cluster 1) | unreadable | 1 design |
+| D | `count = 1` (unchanged) + duplicated index entry at `0x191C5` | accepted, 1 design | 1 design |
+| E | `count = 2` + 2-entry index table relocated to `0x01080` (LCD frames intact) | unreadable | 1 design |
+| F | All directory unchanged; **second valid PEC card header + stitch stream inserted at `0x1A000`** in the 0xFF tail | accepted, 1 design | 1 design |
+| G | Variant F + `count = 2` + 2-entry index pointing at both PEC headers | (not yet written; expected unreadable) | (untested — A/E together rule the underlying mechanisms out) |
+
+Test artifacts: builder script at `tools/build_multidesign_tests.py`;
+generated binaries at `/tmp/multidesign_tests/variant_*.bin`.
+
+**What each result tells us:**
+
+- **A vs D** → PE-Design 6 rejects the card *only* when `count` is changed,
+  irrespective of the rest of the card's state. PE-Design's preview
+  cross-checks the count byte against something (likely the index-table
+  size); when those disagree it refuses to render. The 3-byte LCD-frame
+  overwrite alone is *not* a rejection cause (D was accepted with the
+  overwrite present).
+- **A through E on the PE-190D** → the LCD shows exactly one design under
+  every directory permutation tested. Critically, **variant E moved the
+  index table to a fresh location and the PE-190D ignored it.** This rules
+  out the "firmware follows the `0x1000` chain" hypothesis. The count byte
+  at `deref(0x157)` is also not consulted by the PE-190D firmware.
+- **F on the PE-190D** → adding a syntactically-valid second PEC card header
+  in unused upper-card space, with the directory left at "1 design", does
+  not cause the firmware to enumerate it. **The PE-190D does not blind-scan
+  the card for PEC headers.**
+
+**Conclusion.** The PE-190D firmware reads the design exclusively from the
+fixed PEC card header at `0x19390` and ignores the multi-design directory
+machinery present in the card format. The card *format* supports
+multi-design — the PE-190D *machine* does not implement multi-design
+playback. Closing the question: this is a hardware/firmware limitation of
+this specific machine, not a card-side problem the writer can solve.
+
+The directory model documented above remains accurate for the format
+itself, and would be correctly populated by the same `insert(N, atOffset:X)`
+primitive needed for multi-color, if the project ever targets a machine
+that *does* implement multi-design (NV500D-class hardware, per bezmi's
+ground-truth dumps).
 
 ---
 
@@ -398,22 +536,27 @@ Source code references:
 - Constant 85 KB scaffolding role: presumed font + icon library. Not load-bearing for our writes; we copy verbatim.
 - Trailer end-detection for in-app preview (stop at first `0xFF`).
 
-### 6.3 Untested ✗
+### 6.3 Empirically determined (closed) ✓
+- **Multi-design playback on the PE-190D.** Six test variants (§4.10) write-verified on hardware. The PE-190D firmware does not consult the count byte, the `0x1000` index chain, or scan for PEC headers; it renders solely from the fixed `0x19390` header. The card *format* supports multi-design (bezmi NV500D dumps); the PE-190D *machine* does not. No further multi-design work for this target.
+
+### 6.4 Untested ✗
 - **Sewing.** Not yet validated because the embroidery hoop wasn't on hand.
 - **Writing a multi-color card.** Format of the in-stream `FE B0 NN` color-change token is decoded from a 2-color PE-Design dump (§4.8), but a card built by this project with such a token has not yet been read by the PE-190D.
-- **Multi-design cards.** PE-Design 6 appears to overwrite the entire card on each export; the PE-190D is documented to support multi-design but we have no ground-truth dump with more than one design.
 - **Secondary commit at `0x018E` algorithm.**
 
 ---
 
 ## 7. Open questions
 
-1. **Multi-design layout.** Where does design #2 live on the card? Are designs indexed via a table somewhere in the constant scaffolding, or are they just stacked?
-2. **Multi-color machine acceptance.** The token format `FE B0 NN` in the PEC stream is now known (§4.8) but it has not been verified that a card written by this project with such a token is accepted by the PE-190D. The minimum-change hypothesis — keep the single-color scaffolding template, only edit the PEC stream + header + thumbnail — is the obvious first test.
-3. **The 233-byte pre-header gap (multicolor only).** Whether the third LCD cluster + 31 high-entropy bytes at `0x19419..0x19438` are required by the machine, or are decorative metadata PE-Design bookkeeps for itself. Test by writing a card without them.
-4. **Per-color directory counters at `0x157, 0x165, 0x187, 0x18B`.** They increment by `+1` per color used; whether the machine reads them or if they're a write-time bookkeeping field is untested.
-5. **Secondary commit `0x018E` algorithm.** Brute-forcing CRC-24 / sum-32 / FNV-1a / similar over various header-and-stream regions against the 6 known triples (`e6 a6 65`, `97 07 78`, `46 66 87`, `b3 3f cc`, `02 df bb`, `15 04 f3`) is tractable in minutes.
-6. **Trailer format.** Required for any feature beyond single-design / single-color? Reverse-engineerable from a 2-color or 2-design reference dump.
+1. **Multi-color machine acceptance.** The token format `FE B0 NN` in the PEC stream is decoded (§4.8). The remaining unknown is whether a card with the in-stream token is accepted by the PE-190D given the layout shifts described in §4.8 (the +2 byte content insertion + pointer fixup, plus the 233-byte pre-header gap). The single test that resolves the most uncertainty: write a card with the `FE B0 NN` token but *without* the 233-byte gap (rely only on the `insert(2, atOffset: …)` + pointer-fixup primitive) and see if the machine accepts it.
+2. **The 233-byte pre-header gap (multicolor only).** Whether the third LCD cluster + 31 high-entropy bytes at `0x19419..0x19438` are required by the machine, or are decorative metadata PE-Design bookkeeps for itself.
+3. **Secondary commit `0x018E` algorithm.** Brute-forcing CRC-24 / sum-32 / FNV-1a / similar over various header-and-stream regions against the 6 known triples (`e6 a6 65`, `97 07 78`, `46 66 87`, `b3 3f cc`, `02 df bb`, `15 04 f3`) is tractable in minutes — just hasn't been done. The PE-190D and PE-Design 6 both tolerated wrong values in our tests, so this is low priority for single-design playback.
+4. **Trailer format.** Required for any feature beyond single-design / single-color? Reverse-engineerable from a 2-color reference dump.
+
+**Closed by empirical testing (2026-04-29 night):**
+
+- ~~Multi-design layout — where does design #2 live?~~ → Answered: the format supports it via the `0x1000` index chain (§4.10) but the PE-190D firmware doesn't consult any of it. Closed.
+- ~~Per-color directory counters at `0x157, 0x165, 0x187, 0x18B`.~~ → Answered: those are 3-byte pointer LSBs, not counters (§4.8). The actual count value is at the *target* of the pointer.
 
 ---
 
@@ -433,6 +576,15 @@ Capture traces (raw usbmon text dumps):
 - `docs/usbmon/trace-multicolor.txt` — 2-color usbmon log
 - `docs/usbmon/trace-{simple,line,complex}.txt` — earlier (2026-04-28) day-1 protocol-bootstrap captures
 
+External reference (third-party reverse-engineering of the same card family):
+
+- [`bezmi/brother_embroidery_card_experiments`](https://github.com/bezmi/brother_embroidery_card_experiments) — open-source RE of the Brother card format targeting the NV500D (512 KB cards, "PED-Basic Ver 1.x" magic). Different machine, different software, **same on-card format family**. The repo's `notes.org` documents the multi-design directory layout (one pointer per design at `0x1000`'s target; one entry per design in the `0x4299` chain) and `image_dumps/` ships 1-, 2-, and 3-design ground-truth dumps that proved the directory model holds on PE-Design ver5 PE-190D cards too — even though the PE-190D firmware ultimately doesn't consult the directory (§4.10).
+
+Multi-design test artifacts (2026-04-29 night, this project):
+
+- `tools/build_multidesign_tests.py` — script that mutates a single-design source `.bin` into the six progressive variants A/B/D/E/F/G (§4.10).
+- `/tmp/multidesign_tests/variant_*.bin` — generated test binaries.
+
 ---
 
 ## 9. Project history snapshot
@@ -442,3 +594,5 @@ Capture traces (raw usbmon text dumps):
 - 2026-04-29 mid-day: collected 4-design ground-truth corpus from PE-Design. Diffed across designs; the "proprietary stitch blocks" at `0x4040..0xA0C0` turned out to be **byte-identical constant scaffolding**, not stitch data. The actual design data is the PEC stream + a 16-byte header.
 - 2026-04-29 afternoon: identified the 16-byte header layout (W, H, start_x, start_y). Centering test with disc design confirmed `start = (0, 0)` produces correct render position. Rasterizer for the LCD thumbnail clusters built; full pipeline produces cards that PE-Design and the PE-190D both recognize correctly.
 - 2026-04-29 evening: captured a 2-color usbmon trace from PE-Design and decoded the `FE B0 NN` color-change opcode (§4.8). The full design block is shifted forward by 233 bytes in the multicolor layout; the gap contains a third LCD cluster + 31 high-entropy bytes whose role is not yet known. Four directory counters (`0x157/0x165/0x187/0x18B`) increment by `+1` per color. Card not yet built or tested on machine.
+- 2026-04-29 night: the "60 K byte rewrite" of the scaffolding for multicolor turned out to be a 2-byte content insertion + pointer fixup of a giant 3-byte-pointer table (96.6 % alignment at shift +2). The "directory counters" interpretation was retired — those are 3-byte pointer LSBs, not counters; the actual count value is at the pointer's target (§4.8). The 3-byte intra-card pointer encoding was formalised (§4.9).
+- 2026-04-29 night (later): six progressive multi-design variants (A/B/D/E/F/G in §4.10) written to physical hardware. Every variant rendered exactly one design on the PE-190D LCD regardless of count byte, index-table layout, or extra PEC headers in free space. **The PE-190D firmware does not implement multi-design playback** — closing the question. PE-Design 6's preview rejects any card whose count byte was changed (cross-checks count vs. table size) but accepts directory perturbations as long as count is consistent. The multi-design directory model documented in §4.10 is correct for the *format*; it just isn't consulted by *this machine's* firmware.

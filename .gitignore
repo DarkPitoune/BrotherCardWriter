@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# SwiftPM build outputs
+.build/
+.swiftpm/
+
+# Local distribution outputs (CI is responsible for shipping DMGs)
+dist/
+
+# Backups left around by the icon-rendering scripts
+*.bak
+
+# Intermediate icon export — only the resulting .icns is tracked
+Sources/BrotherCardWriter/Resources/AppIcon.iconset/

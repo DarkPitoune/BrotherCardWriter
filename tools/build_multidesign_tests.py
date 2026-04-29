@@ -70,6 +70,52 @@ def variant_B(src: bytes) -> bytes:
     print(f"  index: dup'd entry {existing.hex()} at 0x{p1000+3:05x} (overwriting {overwritten.hex()})")
     return bytes(buf)
 
+def variant_D(src: bytes) -> bytes:
+    """Index entry duplicated, count UNCHANGED at 1.
+    Tests: does the PE-190D walk the table irrespective of count?
+    Tests: does PE-Design 6 accept LCD-frame-overwrite if count is consistent?"""
+    buf = bytearray(src)
+    p1000 = addr(bytes(buf[0x1000:0x1003]))
+    existing = bytes(buf[p1000:p1000+3])
+    overwritten = bytes(buf[p1000+3:p1000+6])
+    buf[p1000+3:p1000+6] = existing
+    print(f"  index: dup'd entry {existing.hex()} at 0x{p1000+3:05x} (overwriting {overwritten.hex()})")
+    print(f"  count: UNCHANGED (deref(0x157)=0x{addr(bytes(buf[0x157:0x15A])):05x} = 0x{buf[addr(bytes(buf[0x157:0x15A]))]:02x})")
+    return bytes(buf)
+
+def variant_E(src: bytes) -> bytes:
+    """Count = 2, no LCD frame corruption.
+    Adds the second index entry inside an existing 0xFF padding region instead of
+    overwriting the LCD frame, then re-points the 0x1000-pointer to the new table.
+
+    Layout:
+      - Find a stretch of 0xFF padding (e.g. 0x0107C..0x03FFF — see CARD_FORMAT.md §3).
+      - Write [existing_idx_ptr, existing_idx_ptr] (6 bytes) at the start of that region.
+      - Update bytes at offset 0x1000 (the pointer) to point at the new 6-byte table.
+    Tests: does the PE-190D follow the moved table? Does PE-Design 6 stop rejecting
+    when LCD frames are intact?"""
+    buf = bytearray(src)
+    patch_count(buf, 2)
+
+    # Existing index entry value
+    p1000 = addr(bytes(buf[0x1000:0x1003]))
+    existing = bytes(buf[p1000:p1000+3])
+
+    # Pick a safe padding location: 0x01080 (well inside the 0x0107C..0x03FFF padding gap)
+    NEW_TABLE = 0x01080
+    # Sanity: must be all 0xFF (padding)
+    if buf[NEW_TABLE:NEW_TABLE+6] != b'\xff' * 6:
+        raise ValueError(f"chosen NEW_TABLE 0x{NEW_TABLE:05x} is not 0xFF padding: {buf[NEW_TABLE:NEW_TABLE+6].hex()}")
+
+    # Write new 2-entry table
+    buf[NEW_TABLE:NEW_TABLE+6] = existing + existing
+    # Repoint 0x1000
+    buf[0x1000:0x1003] = encode_addr(NEW_TABLE)
+
+    print(f"  table: rewrote 0x1000 ptr to 0x{NEW_TABLE:05x}, table = {(existing+existing).hex(' ')}")
+    print(f"  LCD frames at 0x191C5 / 0x192A9 INTACT")
+    return bytes(buf)
+
 def analyze(buf: bytes) -> None:
     """Print multi-design state of a card binary — useful for verifying round-trips."""
     p1000 = addr(buf[0x1000:0x1003])
@@ -103,8 +149,10 @@ def main():
     shutil.copyfile(src_path, ctrl)
     print(f"control_unchanged.bin (verbatim copy of source)\n")
 
-    for name, fn in [("variant_A_count_only", variant_A),
-                     ("variant_B_dup_index",  variant_B)]:
+    for name, fn in [("variant_A_count_only",            variant_A),
+                     ("variant_B_dup_index",             variant_B),
+                     ("variant_D_dup_index_count_one",   variant_D),
+                     ("variant_E_count_two_table_moved", variant_E)]:
         print(f"{name}:")
         out = fn(src)
         out_path = os.path.join(OUT_DIR, name + ".bin")

@@ -107,6 +107,14 @@ cp "$BG_PNG" "$STAGE/.background/background.png"
 RW_DMG="$DIST/_rw.dmg"
 VOL_NAME="$APP_NAME $VERSION"
 rm -f "$RW_DMG"
+
+# Detach any stale mount of the same volume name so the new mount gets the
+# expected name (otherwise macOS appends " 1" to disambiguate, and our
+# AppleScript ends up addressing a non-existent disk).
+if [ -d "/Volumes/$VOL_NAME" ]; then
+    hdiutil detach "/Volumes/$VOL_NAME" -force >/dev/null 2>&1 || true
+fi
+
 hdiutil create \
     -volname "$VOL_NAME" \
     -srcfolder "$STAGE" \
@@ -115,16 +123,24 @@ hdiutil create \
     "$RW_DMG" >/dev/null
 
 # Mount and capture the actual mount point (volume name may be sanitized).
+# hdiutil prints multiple /dev/ lines (one per partition); we want:
+#   - MOUNT_DEV = the parent device (first /dev/ entry), since `hdiutil detach`
+#     on the parent works for any partition layout.
+#   - MOUNT_POINT = the line that actually contains /Volumes/, matched
+#     directly so we don't pick up the GPT-only line that has no mount path.
+#   - ACTUAL_VOL = the volume name as macOS actually mounted it (may differ
+#     from $VOL_NAME if there was a name collision).
 MOUNT_INFO=$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG")
 MOUNT_DEV=$(echo "$MOUNT_INFO" | egrep '^/dev/' | head -n1 | awk '{print $1}')
-MOUNT_POINT=$(echo "$MOUNT_INFO" | egrep '^/dev/' | head -n1 | sed -E 's|^.*(\/Volumes\/.*)$|\1|')
+MOUNT_POINT=$(echo "$MOUNT_INFO" | grep -oE '/Volumes/.+' | head -n1)
+ACTUAL_VOL=$(basename "$MOUNT_POINT")
 
 # Give Finder a moment to register the volume before we drive it.
 sleep 1
 
-osascript <<APPLESCRIPT 2>&1 1>/dev/null
+osascript <<APPLESCRIPT
 tell application "Finder"
-    tell disk "$VOL_NAME"
+    tell disk "$ACTUAL_VOL"
         open
         delay 2
         tell container window
@@ -161,6 +177,7 @@ APPLESCRIPT
 
 # Persist the .DS_Store, then detach.
 sync
+sleep 2
 hdiutil detach "$MOUNT_DEV" -quiet || hdiutil detach "$MOUNT_DEV" -force
 
 # 5d. Convert to compressed read-only.

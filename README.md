@@ -46,6 +46,8 @@ All reverse-engineering material lives under [`docs/`](docs/):
 - [`docs/investigation-log.md`](docs/investigation-log.md) — chronological narrative of how the format was decoded.
 - [`docs/traces/`](docs/traces/) — five 128 KB ground-truth card dumps from PE-Design 6.
 - [`docs/usbmon/`](docs/usbmon/) — five raw usbmon captures of the writer's USB protocol.
+- [`docs/historical/`](docs/historical/) — superseded prototypes (the day-1 plan, the Python prototype).
+- [`samples/`](samples/) — test-fixture PEC and SVG designs.
 
 ## Releases
 

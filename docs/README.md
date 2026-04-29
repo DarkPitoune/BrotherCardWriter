@@ -11,3 +11,7 @@ Two layers of documentation:
 - [`usbmon/`](usbmon/) — five raw usbmon captures of PE-Design talking to the writer over USB. The literal source the protocol was decoded from.
 
 Each subfolder has its own `README.md` describing the captures, the conditions under which they were taken, and what to look for.
+
+## Historical
+
+- [`historical/`](historical/) — early prototypes superseded by the current code, kept for the record: a day-1 engineering-plan snapshot and a Python prototype of the writer. Don't rely on these as current documentation.

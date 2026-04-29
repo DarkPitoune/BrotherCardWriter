@@ -54,20 +54,24 @@ jobs:
           VERSION: ${{ steps.ver.outputs.VERSION }}
         run: ./package.sh
 
-      - name: Locate DMG
+      - name: Locate DMG and stage stable-name copy
         id: dmg
         run: |
-          DMG=$(ls dist/BrotherCardWriter-*.dmg)
-          test -f "$DMG"
-          echo "path=$DMG" >> "$GITHUB_OUTPUT"
-          echo "name=$(basename "$DMG")" >> "$GITHUB_OUTPUT"
-          shasum -a 256 "$DMG"
+          DMG_VER=$(ls dist/BrotherCardWriter-*.dmg)
+          test -f "$DMG_VER"
+          # Stable name for the /releases/latest/download/ redirect.
+          DMG_STABLE="dist/BrotherCardWriter.dmg"
+          cp "$DMG_VER" "$DMG_STABLE"
+          echo "versioned=$DMG_VER"  >> "$GITHUB_OUTPUT"
+          echo "stable=$DMG_STABLE"  >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "$DMG_VER")" >> "$GITHUB_OUTPUT"
+          shasum -a 256 "$DMG_VER" "$DMG_STABLE"
 
       - name: Upload artifact (always)
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.dmg.outputs.name }}
-          path: ${{ steps.dmg.outputs.path }}
+          path: ${{ steps.dmg.outputs.versioned }}
           if-no-files-found: error
 
       - name: Publish GitHub Release (tag pushes only)
@@ -77,12 +81,17 @@ jobs:
           name: BrotherCardWriter ${{ steps.ver.outputs.VERSION }}
           tag_name: ${{ github.ref_name }}
           generate_release_notes: true
-          files: ${{ steps.dmg.outputs.path }}
+          files: |
+            ${{ steps.dmg.outputs.versioned }}
+            ${{ steps.dmg.outputs.stable }}
           body: |
             ## Install
 
-            1. Download `${{ steps.dmg.outputs.name }}` below, open it, drag **Brother Card Writer** to **Applications**.
+            1. Download `${{ steps.dmg.outputs.name }}` (or `BrotherCardWriter.dmg`) below, open it, drag **Brother Card Writer** to **Applications**.
             2. First launch: right-click the app → **Open** → **Open**. (One-time, because the app is not notarised.)
+
+            Stable always-latest link:
+            <https://github.com/${{ github.repository }}/releases/latest/download/BrotherCardWriter.dmg>
 
             ## Verify
 

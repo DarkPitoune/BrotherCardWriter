@@ -25,28 +25,40 @@ struct EmbroideryFile: Identifiable, Hashable {
                 return .invalid("En-tête PEC invalide")
             }
             return .valid
+        case "svg":
+            let head = String(decoding: data.prefix(4096), as: UTF8.self)
+            guard head.contains("<svg") else { return .invalid("En-tête SVG invalide") }
+            return .valid
         default:
             return .invalid("Format non reconnu")
         }
     }
 
     var isValid: Bool { if case .valid = validationState { return true }; return false }
+    var needsConversion: Bool { ext == "svg" }
 
     // MARK: - PEC stream extraction
 
+    /// For `.pes` / `.pec` only; SVGs go through `InkStitchConverter` first.
     func extractPECStream() throws -> Data {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        let stitchStart: Int
         switch ext {
         case "pes":
             guard data.count > 12 else { throw AppError.invalidFile("Fichier PES trop court") }
             let pecBlockPos = Int(data.readUInt32LE(at: 8))
-            stitchStart = pecBlockPos + 528
+            return try Self.sliceStitchStream(data, from: pecBlockPos + 528)
         case "pec":
-            stitchStart = 536
+            return try Self.extractPECStream(fromPECFile: data)
         default:
             throw AppError.invalidFile("Extension non reconnue: \(ext)")
         }
+    }
+
+    static func extractPECStream(fromPECFile data: Data) throws -> Data {
+        try sliceStitchStream(data, from: 536)
+    }
+
+    private static func sliceStitchStream(_ data: Data, from stitchStart: Int) throws -> Data {
         guard stitchStart < data.count else { throw AppError.invalidFile("Offset PEC hors limites") }
 
         // Find FF 00 end marker
@@ -57,13 +69,6 @@ struct EmbroideryFile: Identifiable, Hashable {
         }
         return data[stitchStart..<endIdx]
     }
-
-    // MARK: - Decoded stitches for preview
-
-    var decodedStitches: [Stitch] {
-        guard isValid, let stream = try? extractPECStream() else { return [] }
-        return PECDecoder.decode(stream)
-    }
 }
 
 // MARK: - Errors
@@ -72,12 +77,17 @@ enum AppError: LocalizedError {
     case invalidFile(String)
     case streamTooLong(Int, Int)
     case usbError(String)
+    case inkStitchMissing
+    case inkStitch(String)
 
     var errorDescription: String? {
         switch self {
         case .invalidFile(let msg):       return "Fichier invalide : \(msg)"
         case .streamTooLong(let g, let m): return "Flux PEC trop long (\(g) octets, max \(m))"
         case .usbError(let msg):          return "Erreur USB : \(msg)"
+        case .inkStitchMissing:
+            return "Ink/Stitch introuvable. Installez l'extension Ink/Stitch pour Inkscape (inkstitch.org) pour ouvrir les fichiers SVG."
+        case .inkStitch(let msg):         return "Ink/Stitch : \(msg)"
         }
     }
 }

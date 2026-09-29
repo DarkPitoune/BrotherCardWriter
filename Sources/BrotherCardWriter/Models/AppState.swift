@@ -6,7 +6,13 @@ import BrotherUSBDriver
 final class AppState {
     var selectedFolder: URL?
     var embroideryFiles: [EmbroideryFile] = []
-    var selectedFile: EmbroideryFile?
+    var selectedFile: EmbroideryFile? {
+        didSet { if selectedFile?.url != oldValue?.url { prepareSelectedDesign() } }
+    }
+
+    var selectedDesign: PreparedDesign?
+    var designError: String?
+    var isConverting: Bool = false
 
     var writeLog: [String] = []
     var writePhase: String = ""
@@ -24,6 +30,10 @@ final class AppState {
     @ObservationIgnored private var folderWatcher: (any DispatchSourceFileSystemObject)?
     @ObservationIgnored private var folderFD: Int32 = -1
     @ObservationIgnored private var lastDetected: Bool = false
+
+    private struct ConversionKey: Hashable { let url: URL; let modified: Date? }
+    @ObservationIgnored private var conversionCache: [ConversionKey: Result<Data, Error>] = [:]
+    @ObservationIgnored private var convertingKey: ConversionKey?
 
     private static let lastFolderKey = "lastFolderPath"
 
@@ -96,15 +106,81 @@ final class AppState {
         ) else { embroideryFiles = []; return }
 
         let updated = contents
-            .filter { ["pes", "pec"].contains($0.pathExtension.lowercased()) }
+            .filter { ["pes", "pec", "svg"].contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
             .map { EmbroideryFile(url: $0) }
 
         embroideryFiles = updated
 
-        // Keep selection if file still exists
-        if let sel = selectedFile, !updated.contains(where: { $0.url == sel.url }) {
-            selectedFile = nil
+        // Keep selection if file still exists, and pick up on-disk edits to it
+        if let sel = selectedFile {
+            if updated.contains(where: { $0.url == sel.url }) {
+                prepareSelectedDesign()
+            } else {
+                selectedFile = nil
+            }
+        }
+    }
+
+    // MARK: - Selected design
+
+    private func prepareSelectedDesign() {
+        guard let file = selectedFile, file.isValid else {
+            convertingKey = nil
+            isConverting = false
+            apply(nil)
+            return
+        }
+
+        guard file.needsConversion else {
+            convertingKey = nil
+            isConverting = false
+            apply(Result { PreparedDesign(stream: try file.extractPECStream(), isFromSVG: false) })
+            return
+        }
+
+        let modified = try? file.url.resourceValues(forKeys: [.contentModificationDateKey])
+            .contentModificationDate
+        let key = ConversionKey(url: file.url, modified: modified)
+        if let cached = conversionCache[key] {
+            convertingKey = nil
+            isConverting = false
+            apply(Self.prepareConverted(cached))
+            return
+        }
+        guard convertingKey != key else { return }
+
+        convertingKey = key
+        isConverting = true
+        apply(nil)
+
+        Task {
+            let result: Result<Data, Error>
+            do { result = .success(try await InkStitchConverter.convertToPEC(svgURL: file.url)) }
+            catch { result = .failure(error) }
+
+            await MainActor.run {
+                conversionCache[key] = result
+                guard convertingKey == key else { return }
+                convertingKey = nil
+                isConverting = false
+                apply(Self.prepareConverted(result))
+            }
+        }
+    }
+
+    private static func prepareConverted(_ pecFile: Result<Data, Error>) -> Result<PreparedDesign, Error> {
+        Result {
+            let stream = try EmbroideryFile.extractPECStream(fromPECFile: try pecFile.get())
+            return PreparedDesign(stream: stream, isFromSVG: true)
+        }
+    }
+
+    private func apply(_ result: Result<PreparedDesign, Error>?) {
+        switch result {
+        case .success(let design): selectedDesign = design; designError = nil
+        case .failure(let error):  selectedDesign = nil;    designError = error.localizedDescription
+        case nil:                  selectedDesign = nil;    designError = nil
         }
     }
 
@@ -148,7 +224,7 @@ final class AppState {
     // MARK: - Write
 
     func startWrite() {
-        guard let file = selectedFile, !isWriting else { return }
+        guard let design = selectedDesign, design.issue == nil, !isWriting else { return }
         isWriting = true
         writeLog = []
         writePhase = ""
@@ -158,8 +234,7 @@ final class AppState {
 
         Task {
             do {
-                let pecStream = try file.extractPECStream()
-                let cardData  = try CardBinary.build(from: pecStream)
+                let cardData  = try CardBinary.build(from: design.stream)
                 let writer    = CardWriter()
                 try await writer.write(
                     cardData: cardData,

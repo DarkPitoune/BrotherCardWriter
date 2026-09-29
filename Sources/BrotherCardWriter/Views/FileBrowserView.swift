@@ -50,7 +50,7 @@ struct FileBrowserView: View {
                         .foregroundStyle(.tertiary)
                     Text(state.selectedFolder == nil
                          ? "Aucun dossier sélectionné"
-                         : "Aucun fichier PES/PEC")
+                         : "Aucun fichier PES/PEC/SVG")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)

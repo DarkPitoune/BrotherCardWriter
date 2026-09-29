@@ -11,12 +11,7 @@ struct WriteStatusView: View {
             detectionBanner
 
             HStack(spacing: 0) {
-                previewColumn(
-                    label: "Fichier sélectionné",
-                    stitches: state.selectedFile?.decodedStitches ?? [],
-                    emptyIcon: "doc.badge.questionmark",
-                    emptyText: "Sélectionnez un fichier"
-                )
+                selectedFileColumn
                 Divider()
                 cardPreviewColumn
                     .rotation3DEffect(.degrees(cubeAngle), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
@@ -260,28 +255,72 @@ struct WriteStatusView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func previewColumn(
-        label: String,
-        stitches: [Stitch],
-        emptyIcon: String,
-        emptyText: String
-    ) -> some View {
+    private var selectedFileColumn: some View {
         VStack(spacing: 0) {
-            Text(label)
+            Text("Fichier sélectionné")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-            StitchPreviewView(stitches: stitches, emptyIcon: emptyIcon, emptyText: emptyText)
+
+            ZStack {
+                if let err = state.designError {
+                    ZStack {
+                        Color(nsColor: .controlBackgroundColor)
+                        Text(err).font(.caption2).foregroundStyle(.red)
+                            .multilineTextAlignment(.center).padding(8)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if state.isConverting {
+                    Color(nsColor: .controlBackgroundColor)
+                } else {
+                    StitchPreviewView(
+                        stitches: state.selectedDesign?.stitches ?? [],
+                        emptyIcon: "doc.badge.questionmark",
+                        emptyText: "Sélectionnez un fichier"
+                    )
+                }
+
+                if state.isConverting {
+                    VStack(spacing: 10) {
+                        ProgressView().controlSize(.large)
+                        Text("Conversion Ink/Stitch…")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.18), value: state.isConverting)
+
+            if let design = state.selectedDesign {
+                designFooter(design)
+            }
         }
         .frame(maxWidth: .infinity)
     }
 
+    private func designFooter(_ design: PreparedDesign) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(design.sizeDescription) · \(design.cardUsage.formatted(.percent.precision(.fractionLength(0)))) de la carte")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            if let issue = design.issue {
+                Label(issue, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
     private var canWrite: Bool {
-        guard state.isCardDetected else { return false }
-        guard let file = state.selectedFile else { return false }
-        return file.isValid && !state.isWriting
+        guard state.isCardDetected, !state.isWriting else { return false }
+        guard let design = state.selectedDesign else { return false }
+        return design.issue == nil
     }
 }

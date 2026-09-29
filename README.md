@@ -27,6 +27,16 @@ A stable "always-latest" link is available at:
 
 The macOS driver uses the user-mode `IOUSBHost` framework — no kernel extension, no special entitlements.
 
+## Supported files
+
+- **`.pes` / `.pec`** — read directly.
+- **`.svg`** — converted with [Ink/Stitch](https://inkstitch.org), so the stitch settings you set in Inkscape are honoured. Requires the Ink/Stitch extension installed in Inkscape (the app calls it directly, no need to open Inkscape). Only single-color SVGs are accepted.
+
+Before writing, the app shows the design's size and how much of the card it uses, and refuses designs that:
+
+- exceed the PE-190D's **100 × 100 mm** embroidery area;
+- don't fit in the card's free space (about 27 KB of stitch data, roughly 7,000–13,000 stitches).
+
 ## Build from source
 
 ```bash

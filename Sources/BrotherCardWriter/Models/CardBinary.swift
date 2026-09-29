@@ -6,6 +6,9 @@ enum CardBinary {
     static let flashCapacity = 131_072
     static let pecHeaderSize = 16
     static let maxPECSize   = flashCapacity - pecOffset
+    // PE-190D embroidery field, 100 × 100 mm per Brother's spec (not measured on the
+    // machine). The card format itself would accept larger extents without complaint.
+    static let maxDesignExtent = 1_000
 
     static func build(from pecStream: Data) throws -> Data {
         let header = pecCardHeader(for: pecStream)

@@ -3,6 +3,8 @@ import SwiftUI
 struct WriteStatusView: View {
     @Bindable var state: AppState
     @State private var showLogs = false
+    @State private var cubeAngle: Double = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -17,6 +19,7 @@ struct WriteStatusView: View {
                 )
                 Divider()
                 cardPreviewColumn
+                    .rotation3DEffect(.degrees(cubeAngle), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
             }
             .frame(maxHeight: .infinity)
 
@@ -26,6 +29,16 @@ struct WriteStatusView: View {
         }
         .frame(maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+        .onChange(of: state.writeSuccess) { _, isSuccess in
+            if isSuccess { spinCube() }
+        }
+    }
+
+    private func spinCube() {
+        guard !reduceMotion else { return }
+        withAnimation(.easeInOut(duration: 1.2)) {
+            cubeAngle += 360
+        }
     }
 
     // MARK: - Detection banner

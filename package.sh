@@ -40,6 +40,7 @@ mkdir -p "$MACOS" "$RES"
 
 cp "$BIN" "$MACOS/BrotherCardWriter"
 cp Sources/BrotherCardWriter/Resources/AppIcon.icns "$RES/AppIcon.icns"
+cp Sources/BrotherCardWriter/Resources/card_template.bin "$RES/card_template.bin"
 cp Sources/BrotherCardWriter/Info.plist "$APP/Contents/Info.plist"
 # Stamp the resolved version into the bundle's plist so DMG and app agree.
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$APP/Contents/Info.plist"
@@ -47,39 +48,9 @@ cp Sources/BrotherCardWriter/Info.plist "$APP/Contents/Info.plist"
 # Ship the format / protocol reference inside the bundle so the docs travel with the app.
 cp docs/CARD_FORMAT.md "$RES/CARD_FORMAT.md"
 
-# Resource bundle (card_template.bin). SwiftPM emits this as a loose bundle
-# without an Info.plist; codesign refuses to sign that, so we add a minimal
-# plist before bundling.
-RESBUNDLE_SRC=$(swift build --configuration release --show-bin-path)/BrotherCardWriter_BrotherCardWriter.bundle
-if [ -d "$RESBUNDLE_SRC" ]; then
-    cp -r "$RESBUNDLE_SRC" "$MACOS/"
-    cat > "$MACOS/BrotherCardWriter_BrotherCardWriter.bundle/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleIdentifier</key>
-    <string>fr.dhebrail.BrotherCardWriter.resources</string>
-    <key>CFBundleName</key>
-    <string>Resources</string>
-    <key>CFBundlePackageType</key>
-    <string>BNDL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>$VERSION</string>
-    <key>CFBundleVersion</key>
-    <string>1</string>
-</dict>
-</plist>
-EOF
-fi
-
 # 4. Ad-hoc codesign so Gatekeeper doesn't reject outright on first run.
-# Sign inner bundles first, then the outer app, so the outer signature covers them.
 # (Without a Developer ID, friends will still need to right-click → Open the first time.)
 echo "  · codesigning (ad-hoc)"
-if [ -d "$MACOS/BrotherCardWriter_BrotherCardWriter.bundle" ]; then
-    codesign --force --sign - "$MACOS/BrotherCardWriter_BrotherCardWriter.bundle"
-fi
 codesign --force --sign - "$APP"
 
 # 5. Build a styled DMG: branded background, positioned icons, /Applications symlink.

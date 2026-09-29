@@ -15,7 +15,7 @@ enum CardBinary {
             throw AppError.streamTooLong(total.count, maxPECSize)
         }
 
-        guard let templateURL = Bundle.module.url(forResource: "card_template", withExtension: "bin"),
+        guard let templateURL = Bundle.main.url(forResource: "card_template", withExtension: "bin"),
               var card = try? Data(contentsOf: templateURL) else {
             throw AppError.invalidFile("Gabarit de carte introuvable")
         }

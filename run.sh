@@ -19,11 +19,7 @@ mkdir -p "$MACOS" "$RES"
 
 cp "$BIN" "$MACOS/BrotherCardWriter"
 cp "$ICNS" "$RES/AppIcon.icns"
-
-# Resource bundle (card_template.bin) sits next to the binary so Bundle.module finds it
-if [ -d ".build/arm64-apple-macosx/debug/BrotherCardWriter_BrotherCardWriter.bundle" ]; then
-    cp -r ".build/arm64-apple-macosx/debug/BrotherCardWriter_BrotherCardWriter.bundle" "$MACOS/"
-fi
+cp Sources/BrotherCardWriter/Resources/card_template.bin "$RES/card_template.bin"
 
 cp Sources/BrotherCardWriter/Info.plist "$APP/Contents/Info.plist"
 

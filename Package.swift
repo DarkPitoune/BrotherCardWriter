@@ -21,10 +21,8 @@ let package = Package(
             exclude: [
                 "Info.plist",
                 "Resources/AppIcon.icns",
-                "Resources/AppIcon.iconset"
-            ],
-            resources: [
-                .copy("Resources/card_template.bin")
+                "Resources/AppIcon.iconset",
+                "Resources/card_template.bin"
             ]
         ),
         .executableTarget(

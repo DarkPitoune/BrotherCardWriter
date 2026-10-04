@@ -156,12 +156,16 @@ func extractPECStream(from data: Data, ext: String) throws -> Data {
     guard stitchStart < data.count else {
         throw NSError(domain: "PEC", code: 1, userInfo: [NSLocalizedDescriptionKey: "stitchStart out of bounds"])
     }
-    var endIdx = stitchStart
-    while endIdx + 1 < data.count {
-        if data[endIdx] == 0xFF && data[endIdx + 1] == 0x00 { endIdx += 2; break }
-        endIdx += 1
+    // End marker only counts at a stitch boundary (see EmbroideryFile.sliceStitchStream).
+    var i = stitchStart
+    while i < data.count {
+        if data[i] == 0xFF { i = min(i + 2, data.count); break }
+        if data[i] == 0xFE, i + 1 < data.count, data[i + 1] == 0xB0 { i += 3; continue }
+        for _ in 0..<2 where i < data.count {
+            i += data[i] & 0x80 != 0 ? 2 : 1
+        }
     }
-    return data[stitchStart..<endIdx]
+    return data[stitchStart..<min(i, data.count)]
 }
 
 // Mirror of CardBinary.pecCardHeader / pecBounds (the SwiftUI app target's models

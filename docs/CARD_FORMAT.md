@@ -255,6 +255,8 @@ Per stitch (2–4 bytes):
 
 For preview / in-app rendering, treating any `0xFF` as end-of-stitches works empirically. The risk is that a legitimate stitch encoded as long-form with `b1 = 0xFF` (giving `dx` in the range −256..−1 — i.e. a large negative-X move) would be cut off. None of our reference designs hit this case.
 
+**The end marker only counts at a stitch boundary.** ✓ A long-form displacement's low byte can be `0xFF` (e.g. `AF FF` = jump, dy = −1), and if the next record starts with `00` the byte pair `FF 00` appears mid-stream. Locating the end by searching bytes for `FF 00` truncates the design there. This happened with 16 of 72 PE-Design 6 bundled `.pes` samples (e.g. `fill_sample.pes`: 1,539 of 49,232 bytes) and with a user-supplied lettering design that was cut off right after a jump between letters. Extraction must walk records (`FE B0 xx` = 3 bytes; each of dx/dy = 2 bytes if bit 7 set, else 1) and stop at the first `0xFF` found where a record would begin.
+
 ### 4.7 The trailer
 
 PE-Design appends 100–200+ bytes after the stitch stream. ✗ Format unknown.
@@ -491,7 +493,7 @@ ground-truth dumps).
 ```
 Inkstitch / .pec file
         │
-        ├── extract PEC stitch stream (offset 536, ends at FF 00)
+        ├── extract PEC stitch stream (offset 536, ends at FF 00 at a stitch boundary)
         │
         ▼
 PEC stream (bytes ready for offset 0x193A0)

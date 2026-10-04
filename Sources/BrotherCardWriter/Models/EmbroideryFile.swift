@@ -61,13 +61,18 @@ struct EmbroideryFile: Identifiable, Hashable {
     private static func sliceStitchStream(_ data: Data, from stitchStart: Int) throws -> Data {
         guard stitchStart < data.count else { throw AppError.invalidFile("Offset PEC hors limites") }
 
-        // Find FF 00 end marker
-        var endIdx = stitchStart
-        while endIdx + 1 < data.count {
-            if data[endIdx] == 0xFF && data[endIdx + 1] == 0x00 { endIdx += 2; break }
-            endIdx += 1
+        // The FF 00 end marker is only meaningful at a stitch boundary: the low
+        // byte of a long-form displacement can be 0xFF (e.g. dy = -1 → 0xAF 0xFF),
+        // so a byte-by-byte search truncates the design at the next 00.
+        var i = stitchStart
+        while i < data.count {
+            if data[i] == 0xFF { i = min(i + 2, data.count); break }
+            if data[i] == 0xFE, i + 1 < data.count, data[i + 1] == 0xB0 { i += 3; continue }
+            for _ in 0..<2 where i < data.count {
+                i += data[i] & 0x80 != 0 ? 2 : 1
+            }
         }
-        return data[stitchStart..<endIdx]
+        return data[stitchStart..<min(i, data.count)]
     }
 }
 
